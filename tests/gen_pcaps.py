@@ -430,6 +430,41 @@ def dns_captures():
     }
 
 
+# ---- flows ----
+
+def tcp_connection(start, sport, *, reset=False):
+    """A whole connection from CLIENT to SERVER port 80."""
+    def out(flags, **kw):
+        return tcp4(CLIENT, SERVER, sport, 80, flags, **kw)
+
+    def back(flags, **kw):
+        return tcp4(SERVER, CLIENT, 80, sport, flags, **kw)
+
+    steps = [out(SYN), back(SYN | ACK), out(ACK), out(PSH | ACK, data=b"G" * 100),
+             back(PSH | ACK, data=b"R" * 1000)]
+    steps += [back(RST | ACK)] if reset else [out(FIN | ACK), back(FIN | ACK), out(ACK)]
+    return [(start + i * 0.01, frame) for i, frame in enumerate(steps)]
+
+
+def flow_captures():
+    packets = tcp_connection(0, 40000) + tcp_connection(1, 40001, reset=True)
+    packets += [
+        (2.0, tcp4(CLIENT, SERVER, 40002, 80, SYN)),  # never answered
+        (2.1, tcp4(CLIENT, SERVER, 40003, 80, SYN)),
+        (2.2, tcp4(SERVER, CLIENT, 80, 40003, SYN | ACK)),  # half open
+        (2.3, tcp4(SERVER, CLIENT, 80, 40004, SYN | ACK)),  # the SYN was not captured
+        (2.4, tcp4(CLIENT, SERVER, 40005, 80, ACK, data=b"middle")),  # neither was the start
+        (2.5, udp4(CLIENT, DNS_SERVER, 40000, 53, b"q")),
+        (2.6, udp4(DNS_SERVER, CLIENT, 53, 40000, b"answer")),
+        (2.7, tcp6(CLIENT6, SERVER6, 40000, 80, SYN)),
+        (2.8, tcp6(SERVER6, CLIENT6, 80, 40000, RST | ACK)),
+        (2.9, ether(ipv4(CLIENT, SERVER, ICMP, icmp_echo(8, 1, 1)))),  # not a flow
+    ]
+    packets += tcp_connection(3, 40000)  # the ports of a closed connection, again
+    packets += [(400.0, udp4(CLIENT, SERVER, 1, 2, b"late"))]  # everything else is idle by now
+    return {"flows": pcap(packets)}
+
+
 def decoder_captures():
     return {
         "valid_basic": pcap(basic_packets()),
@@ -450,7 +485,7 @@ def decoder_captures():
 
 
 def captures():
-    return {**decoder_captures(), **dns_captures()}
+    return {**decoder_captures(), **dns_captures(), **flow_captures()}
 
 
 def write(path, data):

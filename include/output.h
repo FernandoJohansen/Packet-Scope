@@ -8,6 +8,7 @@
 #include "capture.h"
 #include "decode.h"
 #include "dns.h"
+#include "flow.h"
 
 /* Printable ASCII is kept and anything else becomes \xNN. '\' and '"' get a
  * backslash, so the text cannot fake an escape nor close the quotes around it. */
@@ -27,6 +28,10 @@ void output_dns_text(FILE *out, const struct capture_packet *raw, const struct p
                      const struct dns_message *dns, enum decode_status status);
 void output_dns_json(FILE *out, const struct capture_packet *raw, const struct packet *pkt,
                      const struct dns_message *dns, enum decode_status status);
+
+void output_flow_header(FILE *out);
+void output_flow_text(FILE *out, const struct flow *flow, enum flow_end reason);
+void output_flow_json(FILE *out, const struct flow *flow, enum flow_end reason);
 
 void output_hexdump(FILE *out, const uint8_t *data, size_t len);
 

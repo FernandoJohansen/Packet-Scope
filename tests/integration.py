@@ -40,6 +40,9 @@ GOLDEN = {
     "dns_malformed": (0, ["-r", "@dns_malformed", "--dns"]),
     "dns_malformed_json": (0, ["-r", "@dns_malformed", "--dns", "--json"]),
     "dns_cut": (0, ["-r", "@dns_cut", "--dns"]),
+    "flows": (0, ["-r", "@flows", "--flows"]),
+    "flows_json": (0, ["-r", "@flows", "--flows", "--json"]),
+    "flows_none": (0, ["-r", "@empty", "--flows"]),
     "filter": (0, ["-r", "@valid_basic", "-f", "udp or icmp"]),
     "unsupported_link": (1, ["-r", "@unsupported_link"]),
 }
@@ -116,6 +119,11 @@ def test_stdin(suite):
 def test_filter(suite):
     bad = suite.run(["-r", "@valid_basic", "-f", "tcp prot 1"])
     suite.check("bad filter", bad.returncode == 1 and b"bad filter" in bad.stderr)
+
+
+def test_order_ignores_seed(suite):
+    outputs = {suite.run(["-r", "@flows", "--flows"]).stdout for _ in range(10)}
+    suite.check("--flows is deterministic", len(outputs) == 1)
 
 
 def test_save(suite):

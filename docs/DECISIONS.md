@@ -75,3 +75,24 @@ Decisões pequenas, com a opção escolhida e o motivo. Em ordem de fase.
   seus campos não significam o que o formato de registro sugere.
 - **Problemas de DNS só entram na contagem de malformados com `--dns`**, o único modo em que a
   mensagem é interpretada.
+
+## Fase 5: fluxos
+
+- **SipHash-2-4 com chave de `getrandom`.** Só somar uma semente a um hash simples (FNV, djb2) não
+  protege: existem colisões que valem para qualquer semente. O teste usa os vetores dos autores.
+- **Lista de uso junto da tabela hash.** O fluxo menos recente fica sempre na ponta, então expirar e
+  despejar custam O(1). A mesma lista dá a ordem determinística da saída, sem ordenar: a posição
+  nos buckets depende da semente, a ordem de uso não.
+- **Fluxos expirados ou despejados são impressos na hora**, com a coluna `ENDED`. Guardá-los para o
+  fim anularia o limite de memória; descartá-los esconderia dados.
+- **Limite de 65536 fluxos e 300 s de inatividade**, constantes em `flow.h`. No limite, sai o menos
+  recente. Um SYN flood pode, portanto, encurtar o registro de fluxos legítimos.
+- **O relógio da tabela é o maior timestamp visto** e nunca volta. Pacotes fora de ordem são aceitos
+  sem expirar ninguém por engano. Um timestamp absurdo no futuro expira tudo, mas a memória
+  continua limitada.
+- **Só TCP e UDP viram fluxo.** ICMP não tem portas, e fragmentos posteriores não as carregam: os
+  bytes deles não entram na conta. VLAN não faz parte da chave.
+- **Bytes são o tamanho do quadro na rede** (`len`), não o da carga.
+- **Um SYN em um fluxo já encerrado abre outro fluxo** (`reused`), porque portas são recicladas.
+- **`max_buckets` na configuração** permite forçar colisões no teste com um bucket só, em vez de
+  depender de sorte ou de copiar o layout da chave.

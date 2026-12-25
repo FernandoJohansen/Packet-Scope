@@ -1,17 +1,21 @@
 #include <inttypes.h>
 #include <signal.h>
 #include <stdio.h>
+#include <sys/random.h>
 
 #include "capture.h"
 #include "cli.h"
 #include "decode.h"
 #include "dns.h"
+#include "flow.h"
 #include "output.h"
 
 struct app {
     struct cli_options opts;
     struct capture *capture;
     enum link_type link;
+    struct flow_table *flows; /* only with --flows */
+    bool out_of_memory;
     uint64_t packets;
     uint64_t truncated;
     uint64_t malformed;
@@ -92,6 +96,15 @@ static enum decode_status show_dns(const struct app *app, const struct capture_p
     return status;
 }
 
+static void show_flow(void *user, const struct flow *flow, enum flow_end reason)
+{
+    const struct app *app = user;
+    if (app->opts.json)
+        output_flow_json(stdout, flow, reason);
+    else
+        output_flow_text(stdout, flow, reason);
+}
+
 static void handle_packet(void *user, const struct capture_packet *raw)
 {
     struct app *app = user;
@@ -100,11 +113,13 @@ static void handle_packet(void *user, const struct capture_packet *raw)
 
     if (app->opts.dns && is_dns(&pkt))
         status = show_dns(app, raw, &pkt);
-    if (!app->opts.dns)
+    if (app->flows != NULL && !flow_table_add(app->flows, &pkt, raw->ts_us, raw->wire_len))
+        app->out_of_memory = true;
+    if (!app->opts.dns && !app->opts.flows)
         show_packet(app, raw, &pkt);
     count_packet(app, status);
-    if (ferror(stdout))
-        capture_break(app->capture); /* disk full or closed pipe: stop early */
+    if (app->out_of_memory || ferror(stdout)) /* stdout: disk full, for instance */
+        capture_break(app->capture);
 }
 
 static void print_summary(const struct app *app)
@@ -149,6 +164,30 @@ static bool open_capture(struct app *app, char error[CAPTURE_ERROR_LEN])
            capture_save_to(app->capture, app->opts.write_path, error);
 }
 
+/* Creates the state that the chosen views need. */
+static bool prepare_views(struct app *app, char error[CAPTURE_ERROR_LEN])
+{
+    struct siphash_key seed;
+    if (!app->opts.flows)
+        return true;
+    if (getrandom(&seed, sizeof seed, 0) != (ssize_t)sizeof seed) {
+        snprintf(error, CAPTURE_ERROR_LEN, "cannot get random bytes");
+        return false;
+    }
+    struct flow_config config = {.max_flows = FLOW_DEFAULT_MAX,
+                                 .max_buckets = FLOW_DEFAULT_MAX_BUCKETS,
+                                 .idle_us = FLOW_DEFAULT_IDLE_US,
+                                 .seed = seed};
+    app->flows = flow_table_create(&config, show_flow, app);
+    if (app->flows == NULL) {
+        snprintf(error, CAPTURE_ERROR_LEN, "out of memory");
+        return false;
+    }
+    if (!app->opts.json)
+        output_flow_header(stdout);
+    return true;
+}
+
 /* Runs the capture to its end. Returns false if anything was lost on the way. */
 static bool process(struct app *app)
 {
@@ -159,6 +198,12 @@ static bool process(struct app *app)
             CAPTURE_FAILED &&
         !interrupted) {
         fprintf(stderr, "pktscope: %s\n", error);
+        ok = false;
+    }
+    if (app->flows != NULL)
+        flow_table_finish(app->flows);
+    if (app->out_of_memory) {
+        fputs("pktscope: out of memory\n", stderr);
         ok = false;
     }
     if (fflush(stdout) != 0 || ferror(stdout)) {
@@ -178,7 +223,7 @@ static int run(struct app *app)
     char error[CAPTURE_ERROR_LEN] = "";
     int exit_code = EXIT_RUNTIME;
 
-    if (!open_capture(app, error)) {
+    if (!open_capture(app, error) || !prepare_views(app, error)) {
         fprintf(stderr, "pktscope: %s\n", error);
         goto cleanup;
     }
@@ -192,6 +237,7 @@ static int run(struct app *app)
 cleanup:
     restore_signal_handlers();
     capture_close(app->capture);
+    flow_table_destroy(app->flows);
     return exit_code;
 }
 

@@ -6,7 +6,8 @@
 #include <time.h>
 
 #define TIME_TEXT_LEN 64
-#define FLAGS_TEXT_LEN 9 /* 8 flags and the terminator */
+#define ENDPOINT_TEXT_LEN (INET6_ADDRSTRLEN + 8) /* brackets, colon and port */
+#define FLAGS_TEXT_LEN 9                         /* 8 flags and the terminator */
 
 static bool is_printable(uint8_t byte)
 {
@@ -68,22 +69,33 @@ static void format_time(int64_t ts_us, char text[TIME_TEXT_LEN])
     snprintf(text, TIME_TEXT_LEN, "%s.%06dZ", date, micros);
 }
 
+static void format_addr(const struct ip_addr *addr, char text[INET6_ADDRSTRLEN])
+{
+    if (inet_ntop(addr->version == 4 ? AF_INET : AF_INET6, addr->bytes, text, INET6_ADDRSTRLEN) ==
+        NULL)
+        snprintf(text, INET6_ADDRSTRLEN, "?");
+}
+
 static void print_addr(FILE *out, const struct ip_addr *addr)
 {
-    char text[INET6_ADDRSTRLEN] = "?";
-    inet_ntop(addr->version == 4 ? AF_INET : AF_INET6, addr->bytes, text, sizeof text);
+    char text[INET6_ADDRSTRLEN];
+    format_addr(addr, text);
     fputs(text, out);
+}
+
+/* The brackets keep an IPv6 address apart from the port. */
+static void format_endpoint(const struct ip_addr *addr, uint16_t port, char text[ENDPOINT_TEXT_LEN])
+{
+    char address[INET6_ADDRSTRLEN];
+    format_addr(addr, address);
+    snprintf(text, ENDPOINT_TEXT_LEN, addr->version == 6 ? "[%s]:%u" : "%s:%u", address, port);
 }
 
 static void print_endpoint(FILE *out, const struct ip_addr *addr, uint16_t port)
 {
-    bool brackets = addr->version == 6; /* otherwise the port blends into the address */
-    if (brackets)
-        fputc('[', out);
-    print_addr(out, addr);
-    if (brackets)
-        fputc(']', out);
-    fprintf(out, ":%u", port);
+    char text[ENDPOINT_TEXT_LEN];
+    format_endpoint(addr, port, text);
+    fputs(text, out);
 }
 
 static void print_mac(FILE *out, const uint8_t mac[MAC_LEN])
@@ -530,6 +542,81 @@ void output_dns_json(FILE *out, const struct capture_packet *raw, const struct p
     json_dns_section(out, "authority", DNS_AUTHORITY, dns);
     json_dns_section(out, "additional", DNS_ADDITIONAL, dns);
     fputs("}\n", out);
+}
+
+/* ---- flow view ---- */
+
+static const char *flow_state_name(enum flow_state state)
+{
+    static const char *const names[] = {
+        [FLOW_UDP] = "-",
+        [FLOW_SYN_SENT] = "SYN_SENT",
+        [FLOW_SYN_RECEIVED] = "SYN_RECV",
+        [FLOW_ESTABLISHED] = "ESTABLISHED",
+        [FLOW_CLOSING] = "CLOSING",
+        [FLOW_CLOSED] = "CLOSED",
+        [FLOW_RESET] = "RESET",
+    };
+    return names[state];
+}
+
+static const char *flow_end_name(enum flow_end reason)
+{
+    static const char *const names[] = {
+        [FLOW_END_OF_CAPTURE] = "end",
+        [FLOW_END_IDLE] = "idle",
+        [FLOW_END_EVICTED] = "evicted",
+        [FLOW_END_REUSED] = "reused",
+    };
+    return names[reason];
+}
+
+static const char *flow_protocol_name(const struct flow *flow)
+{
+    return flow->protocol == IP_PROTO_TCP ? "TCP" : "UDP";
+}
+
+void output_flow_header(FILE *out)
+{
+    fprintf(out, "%-27s  %11s  %-5s  %-21s  %-21s  %-11s  %15s  %21s  %s\n", "START", "DURATION",
+            "PROTO", "CLIENT", "SERVER", "STATE", "PACKETS OUT/IN", "BYTES OUT/IN", "ENDED");
+}
+
+void output_flow_text(FILE *out, const struct flow *flow, enum flow_end reason)
+{
+    char start[TIME_TEXT_LEN];
+    char client[ENDPOINT_TEXT_LEN];
+    char server[ENDPOINT_TEXT_LEN];
+    int64_t duration = flow->last_us - flow->first_us;
+    format_time(flow->first_us, start);
+    format_endpoint(&flow->client.addr, flow->client.port, client);
+    format_endpoint(&flow->server.addr, flow->server.port, server);
+    fprintf(out,
+            "%-27s  %4" PRId64 ".%06" PRId64 "  %-5s  %-21s  %-21s  %-11s  %7" PRIu64 "/%-7" PRIu64
+            "  %10" PRIu64 "/%-10" PRIu64 "  %s\n",
+            start, duration / 1000000, duration % 1000000, flow_protocol_name(flow), client, server,
+            flow_state_name(flow->state), flow->from_client.packets, flow->from_server.packets,
+            flow->from_client.bytes, flow->from_server.bytes, flow_end_name(reason));
+}
+
+void output_flow_json(FILE *out, const struct flow *flow, enum flow_end reason)
+{
+    char last[TIME_TEXT_LEN];
+    format_time(flow->last_us, last);
+    json_begin(out, "flow", flow->first_us);
+    fprintf(out, ",\"last_ts\":\"%s\",\"transport\":\"%s\"", last,
+            flow->protocol == IP_PROTO_TCP ? "tcp" : "udp");
+    json_addr(out, "client", &flow->client.addr);
+    fprintf(out, ",\"client_port\":%u", flow->client.port);
+    json_addr(out, "server", &flow->server.addr);
+    fprintf(out, ",\"server_port\":%u", flow->server.port);
+    if (flow->state != FLOW_UDP)
+        fprintf(out, ",\"state\":\"%s\"", flow_state_name(flow->state));
+    fprintf(out,
+            ",\"packets_out\":%" PRIu64 ",\"packets_in\":%" PRIu64 ",\"bytes_out\":%" PRIu64
+            ",\"bytes_in\":%" PRIu64 ",\"ended\":\"%s\"}\n",
+            flow->from_client.packets, flow->from_server.packets, flow->from_client.bytes,
+            flow->from_server.bytes, flow_end_name(reason));
 }
 
 /* ---- hex dump ---- */

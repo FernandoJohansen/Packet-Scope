@@ -40,7 +40,7 @@ PCAPS    := $(BUILD)/pcaps
 FUZZERS  := decode dns
 FUZZ_BUILD := build/fuzz
 
-.PHONY: all debug test asan fuzz corpus format check-format clean install check
+.PHONY: all debug test asan fuzz corpus format check-format clean install check bench
 .SECONDARY:
 
 all: $(BIN)
@@ -91,18 +91,22 @@ $(FUZZ_BUILD)/fuzz_%: fuzz/fuzz_%.c src/%.c $(wildcard include/*.h)
 	clang $(CPPFLAGS) $(CFLAGS_COMMON) -O1 $(SANITIZE) -fsanitize=fuzzer \
 		$(filter %.c,$^) -o $@
 
-# New inputs go to build/fuzz/corpus-*, so the committed seeds stay small.
-fuzz: $(FUZZERS:%=$(FUZZ_BUILD)/fuzz_%)
-	@set -e; for f in $(FUZZERS); do \
-		mkdir -p $(FUZZ_BUILD)/corpus-$$f; \
-		echo "== fuzz_$$f: $(FUZZ_TIME)s"; \
-		$(FUZZ_BUILD)/fuzz_$$f -max_total_time=$(FUZZ_TIME) -max_len=2048 -timeout=5 \
-			-print_final_stats=1 -artifact_prefix=$(FUZZ_BUILD)/ \
-			$(FUZZ_BUILD)/corpus-$$f fuzz/corpus/$$f; \
-	done
+# New inputs go to build/fuzz/corpus-*, so the committed seeds stay small. With
+# `make -j2 fuzz` the targets run side by side.
+fuzz: $(FUZZERS:%=run-fuzz-%)
+
+.PHONY: $(FUZZERS:%=run-fuzz-%)
+$(FUZZERS:%=run-fuzz-%): run-fuzz-%: $(FUZZ_BUILD)/fuzz_%
+	@mkdir -p $(FUZZ_BUILD)/corpus-$*
+	$< -max_total_time=$(FUZZ_TIME) -max_len=2048 -timeout=5 -print_final_stats=1 \
+		-artifact_prefix=$(FUZZ_BUILD)/$*- $(FUZZ_BUILD)/corpus-$* fuzz/corpus/$*
 
 corpus:
 	python3 tests/gen_pcaps.py --corpus fuzz/corpus
+
+bench: $(BIN)
+	@test -f build/bench.pcap || python3 tests/gen_pcaps.py --bench build/bench.pcap
+	@python3 tests/bench.py $(BIN) build/bench.pcap
 
 format:
 	clang-format -i src/*.c include/*.h tests/*.c tests/*.h fuzz/*.c

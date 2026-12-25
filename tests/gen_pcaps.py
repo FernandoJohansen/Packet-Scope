@@ -3,6 +3,7 @@
 
 usage: gen_pcaps.py OUTPUT_DIR            write every .pcap
        gen_pcaps.py --corpus CORPUS_DIR   write the fuzzing seeds
+       gen_pcaps.py --bench FILE          write one million packets
 
 Naming convention: every packet in a valid_*.pcap file must decode cleanly;
 test_prefixes.c relies on it. Only documentation addresses are used.
@@ -10,6 +11,7 @@ test_prefixes.c relies on it. Only documentation addresses are used.
 
 import ipaddress
 import os
+import random
 import struct
 import sys
 
@@ -510,8 +512,49 @@ def decoder_captures():
     }
 
 
+def corrupted(count, seed=1):
+    """Packets with random damage, the same on every run. Every kind goes in."""
+    rng = random.Random(seed)
+    frames = basic_packets() + vlan_packets() + ipv4_packets() + ipv6_packets()
+    # DNS more than once: names are the text that an attacker controls.
+    frames += [dns_frame(*item) for item in dns_messages()] * 3
+    packets = []
+    for i in range(count):
+        frame = bytearray(rng.choice(frames))
+        for _ in range(rng.choice((1, 1, 2, 8))):
+            # The first 14 bytes are the Ethernet header: damage there hides the rest.
+            frame[rng.randrange(14, len(frame))] = rng.randrange(256)
+        cut = rng.randrange(len(frame) + 1) if rng.random() < 0.2 else len(frame)
+        packets.append((i * 0.001, bytes(frame[:cut]), len(frame)))
+    return packets
+
+
+def bench(count):
+    """Clean traffic with many connections, for `make bench`."""
+    packets = [frame for i in range(1000) for _, frame in tcp_connection(0, 20000 + i)]
+    packets += [dns_frame(*item) for item in dns_messages()] * 100
+    return pcap([(i * 0.00001, packets[i % len(packets)]) for i in range(count)])
+
+
 def captures():
-    return {**decoder_captures(), **dns_captures(), **flow_captures(), **scan_captures()}
+    return {**decoder_captures(), **dns_captures(), **flow_captures(), **scan_captures(),
+            "corrupted": pcap(corrupted(3000))}
+
+
+def corpus():
+    """Fuzzing seeds. For decode, a first byte with the link type comes before the packet."""
+    by_link = [
+        (0, basic_packets() + vlan_packets() + ipv4_packets() + ipv6_packets() +
+         malformed_packets() + [p[1] for p in truncated_packets()]),
+        (1, cooked_packets(sll)),
+        (2, cooked_packets(sll2)),
+        (3, raw_packets() + malformed_raw_packets()),
+    ]
+    seeds = {f"decode/link{link}-{i:02}": bytes([link]) + packet
+             for link, packets in by_link for i, packet in enumerate(packets)}
+    messages = [m for _, m in dns_messages()] + dns_malformed_messages()
+    seeds.update({f"dns/message-{i:02}": m for i, m in enumerate(messages)})
+    return seeds
 
 
 def write(path, data):
@@ -521,7 +564,14 @@ def write(path, data):
 
 
 def main(argv):
-    if len(argv) == 2:
+    if len(argv) == 3 and argv[1] == "--corpus":
+        for name, data in corpus().items():
+            write(os.path.join(argv[2], name), data)
+        return 0
+    if len(argv) == 3 and argv[1] == "--bench":
+        write(argv[2], bench(1_000_000))
+        return 0
+    if len(argv) == 2 and not argv[1].startswith("-"):
         for name, data in captures().items():
             write(os.path.join(argv[1], name + ".pcap"), data)
         return 0

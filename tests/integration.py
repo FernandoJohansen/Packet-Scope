@@ -115,8 +115,11 @@ def test_errors(suite):
     suite.check("usage error", usage.returncode == 2 and usage.stdout == b"")
     with open("/dev/full", "wb") as full:
         result = suite.run(["-r", "@valid_basic"], stdout=full)
+        listing = suite.run(["-l"], stdout=full)
     suite.check("full disk", result.returncode == 1 and b"cannot write" in result.stderr,
                 result.stderr.decode())
+    suite.check("full disk with -l", listing.returncode == 1 and
+                b"cannot write" in listing.stderr, listing.stderr.decode())
 
 
 def test_stdin(suite):
@@ -153,6 +156,22 @@ def test_save(suite):
         suite.check("input is never overwritten", clash.returncode == 1 and before == after)
     full = suite.run(["-r", "@valid_basic", "-w", "/dev/full"])
     suite.check("full disk with -w", full.returncode == 1, full.stderr.decode())
+
+
+def test_corrupted_traffic(suite):
+    """The whole program against damaged packets, in every view."""
+    views = [[], ["-x"], ["--dns"], ["--flows"], ["--detect", "--scan-ports", "3"],
+             ["--json"], ["--dns", "--flows", "--detect", "--scan-ports", "3", "--json"]]
+    for view in views:
+        name = "corrupted " + " ".join(view)
+        result = suite.run(["-r", "@corrupted", *view])
+        suite.check(name, result.returncode == 0 and b"3000 packets read" in result.stderr,
+                    result.stderr.decode())
+        text = result.stdout + result.stderr
+        suite.check(f"{name}: only printable ASCII",
+                    all(b == 0x0A or 0x20 <= b <= 0x7E for b in text))
+        if "--json" in view:
+            suite.check_json(name, result.stdout)
 
 
 def wait_for_handler(pid, signum):

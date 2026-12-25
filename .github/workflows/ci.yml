@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang libpcap-dev
+      - run: make -j"$(nproc)"
+      - run: make -j"$(nproc)" -O test
+      - run: make -j"$(nproc)" -O asan
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang libpcap-dev
+      - run: make -j2 fuzz FUZZ_TIME=60
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: |
+            build/fuzz/*-crash-*
+            build/fuzz/*-timeout-*
+            build/fuzz/*-oom-*
+            build/fuzz/*-leak-*
+          if-no-files-found: ignore

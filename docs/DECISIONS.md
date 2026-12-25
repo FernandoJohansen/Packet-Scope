@@ -120,3 +120,15 @@ Limitações conhecidas da detecção:
 - **Falsos positivos**: FTP passivo, clientes P2P, balanceadores e ferramentas de monitoramento abrem
   muitas portas legítimas. O endereço de origem também pode ser forjado: um alerta é um indício.
 - **Inundação de origens forjadas** pode expulsar da tabela o par que faz o scan de verdade.
+
+## Fase 7: fuzzing e CI
+
+- **Os alvos verificam propriedades, não só ausência de crash**: carga dentro do buffer, sem porta em
+  fragmento, nome DNS sempre em ASCII visível. Um tamanho errado pode não causar acesso inválido.
+- **Sementes geradas por `gen_pcaps.py --corpus`** e versionadas; o que o fuzzer descobre fica em
+  `build/`, para o repositório não crescer a cada execução.
+- **O programa inteiro também recebe 3000 pacotes corrompidos** (semente fixa) em todas as visões. O
+  libFuzzer não cobre `output.c`, `flow.c` nem `detect.c`; este teste cobre.
+- **Aviso conhecido do `clang --analyze`** em `flow_table_finish` ("use after free"): falso positivo.
+  Ele não consegue provar que o primeiro da lista não tem anterior; `unlink_usage` avança
+  `table->oldest` antes do `free`. O `gcc -fanalyzer` não aponta nada.

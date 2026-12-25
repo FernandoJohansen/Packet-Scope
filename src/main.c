@@ -138,6 +138,15 @@ static void handle_packet(void *user, const struct capture_packet *raw)
         capture_break(app->capture);
 }
 
+/* Buffered output can fail as late as here. Losing it must not look like success. */
+static bool flush_stdout(void)
+{
+    if (fflush(stdout) == 0 && !ferror(stdout))
+        return true;
+    fputs("pktscope: cannot write to standard output\n", stderr);
+    return false;
+}
+
 static void print_summary(const struct app *app)
 {
     fprintf(stderr, "%" PRIu64 " packets read, %" PRIu64 " malformed, %" PRIu64 " truncated",
@@ -239,10 +248,8 @@ static bool process(struct app *app)
         fputs("pktscope: out of memory\n", stderr);
         ok = false;
     }
-    if (fflush(stdout) != 0 || ferror(stdout)) {
-        fputs("pktscope: cannot write to standard output\n", stderr);
+    if (!flush_stdout())
         ok = false;
-    }
     if (!capture_finish_save(app->capture, error)) {
         fprintf(stderr, "pktscope: %s\n", error);
         ok = false;
@@ -288,7 +295,7 @@ static int list_interfaces(void)
         fprintf(stderr, "pktscope: %s\n", error);
         return EXIT_RUNTIME;
     }
-    return EXIT_OK;
+    return flush_stdout() ? EXIT_OK : EXIT_RUNTIME;
 }
 
 int main(int argc, char **argv)

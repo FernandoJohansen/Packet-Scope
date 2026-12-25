@@ -169,6 +169,20 @@ static void test_expiration_uses_packet_time(void)
     flow_table_destroy(table);
 }
 
+/* A late packet opens a flow now, whatever its own timestamp says: the next
+ * packet on time must not find it a hundred seconds idle. */
+static void test_late_packet_is_not_born_idle(void)
+{
+    struct log log;
+    struct flow_table *table = make_table(10, &log);
+    add_udp(table, 1, 100 * SECOND);
+    add_udp(table, 2, 0);
+    add_udp(table, 1, 101 * SECOND);
+    add_udp(table, 1, 102 * SECOND); /* flow 2 is now the oldest in the list */
+    CHECK(log.count == 0 && flow_table_count(table) == 2);
+    flow_table_destroy(table);
+}
+
 static void test_limit_evicts_least_recently_used(void)
 {
     struct log log;
@@ -261,6 +275,7 @@ int main(void)
     test_forced_collisions();
     test_resize();
     test_expiration_uses_packet_time();
+    test_late_packet_is_not_born_idle();
     test_limit_evicts_least_recently_used();
     test_tcp_states();
     test_port_reuse();

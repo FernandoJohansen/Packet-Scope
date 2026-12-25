@@ -1,0 +1,11 @@
+/build/
+/pktscope
+*.o
+*.d
+__pycache__/
+/crash-*
+/leak-*
+/oom-*
+/timeout-*
+compile_commands.json
+.cache/

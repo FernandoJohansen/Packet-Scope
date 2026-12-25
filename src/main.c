@@ -76,14 +76,68 @@ static void handle_packet(void *user, const struct capture_packet *raw)
 
 static void print_summary(const struct app *app)
 {
-    fprintf(stderr, "%" PRIu64 " packets read, %" PRIu64 " malformed, %" PRIu64 " truncated\n",
+    fprintf(stderr, "%" PRIu64 " packets read, %" PRIu64 " malformed, %" PRIu64 " truncated",
             app->packets, app->malformed, app->truncated);
+    unsigned dropped = 0;
+    if (capture_dropped(app->capture, &dropped))
+        fprintf(stderr, ", %u dropped by the kernel", dropped);
+    fputc('\n', stderr);
 }
 
+static bool open_source(struct app *app, char error[CAPTURE_ERROR_LEN])
+{
+    if (app->opts.read_path != NULL) {
+        app->capture = capture_open_file(app->opts.read_path, error);
+        return app->capture != NULL;
+    }
+    char warning[CAPTURE_ERROR_LEN];
+    app->capture = capture_open_live(app->opts.interface, warning, error);
+    if (warning[0] != '\0')
+        fprintf(stderr, "pktscope: warning: %s\n", warning);
+    /* Someone may be watching live, even through a pipe: do not hold lines back. */
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    return app->capture != NULL;
+}
+
+/* The order matters: opening the source is the only step that needs privileges,
+ * so they are gone before the filter is parsed and the output file is created. */
 static bool open_capture(struct app *app, char error[CAPTURE_ERROR_LEN])
 {
-    app->capture = capture_open_file(app->opts.read_path, error);
-    return app->capture != NULL && capture_link_type(app->capture, &app->link, error);
+    bool still_root = false;
+    if (!open_source(app, error) || !capture_drop_privileges(&still_root, error))
+        return false;
+    if (still_root)
+        fputs("pktscope: warning: running as root; prefer setcap or sudo\n", stderr);
+    if (!capture_link_type(app->capture, &app->link, error))
+        return false;
+    if (app->opts.filter != NULL && !capture_set_filter(app->capture, app->opts.filter, error))
+        return false;
+    return app->opts.write_path == NULL ||
+           capture_save_to(app->capture, app->opts.write_path, error);
+}
+
+/* Runs the capture to its end. Returns false if anything was lost on the way. */
+static bool process(struct app *app)
+{
+    char error[CAPTURE_ERROR_LEN] = "";
+    bool ok = true;
+    /* A signal that lands inside read() makes libpcap report EINTR as an error. */
+    if (capture_run(app->capture, app->opts.max_packets, handle_packet, app, error) ==
+            CAPTURE_FAILED &&
+        !interrupted) {
+        fprintf(stderr, "pktscope: %s\n", error);
+        ok = false;
+    }
+    if (fflush(stdout) != 0 || ferror(stdout)) {
+        fputs("pktscope: cannot write to standard output\n", stderr);
+        ok = false;
+    }
+    if (!capture_finish_save(app->capture, error)) {
+        fprintf(stderr, "pktscope: %s\n", error);
+        ok = false;
+    }
+    print_summary(app);
+    return ok;
 }
 
 static int run(struct app *app)
@@ -99,23 +153,29 @@ static int run(struct app *app)
         perror("pktscope: sigaction");
         goto cleanup;
     }
-    enum capture_end end =
-        capture_run(app->capture, app->opts.max_packets, handle_packet, app, error);
-    bool output_ok = fflush(stdout) == 0 && !ferror(stdout);
-    print_summary(app);
-
-    /* A signal that lands inside read() makes libpcap report EINTR as an error. */
-    if (end == CAPTURE_FAILED && !interrupted)
-        fprintf(stderr, "pktscope: %s\n", error);
-    else if (!output_ok)
-        fputs("pktscope: cannot write to standard output\n", stderr);
-    else
+    if (process(app))
         exit_code = EXIT_OK;
 
 cleanup:
     restore_signal_handlers();
     capture_close(app->capture);
     return exit_code;
+}
+
+static void show_interface(void *user, const struct capture_interface *interface)
+{
+    (void)user;
+    output_interface(stdout, interface);
+}
+
+static int list_interfaces(void)
+{
+    char error[CAPTURE_ERROR_LEN] = "";
+    if (!capture_list_interfaces(show_interface, NULL, error)) {
+        fprintf(stderr, "pktscope: %s\n", error);
+        return EXIT_RUNTIME;
+    }
+    return EXIT_OK;
 }
 
 int main(int argc, char **argv)
@@ -129,5 +189,5 @@ int main(int argc, char **argv)
     case CLI_RUN:
         break;
     }
-    return run(&app);
+    return app.opts.list_interfaces ? list_interfaces() : run(&app);
 }

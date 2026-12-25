@@ -15,6 +15,8 @@ void output_escaped(FILE *out, const uint8_t *bytes, size_t len);
  * valid UTF-8 whatever the input is. */
 void output_json_string(FILE *out, const uint8_t *bytes, size_t len);
 
+void output_interface(FILE *out, const struct capture_interface *interface);
+
 void output_packet_text(FILE *out, const struct capture_packet *raw, const struct packet *pkt);
 void output_packet_json(FILE *out, const struct capture_packet *raw, const struct packet *pkt);
 void output_hexdump(FILE *out, const uint8_t *data, size_t len);

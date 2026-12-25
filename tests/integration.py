@@ -9,8 +9,11 @@ Golden cases compare stdout and stderr with tests/expected/NAME.{out,err}.
 
 import json
 import os
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 
 EXPECTED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "expected")
 
@@ -32,6 +35,7 @@ GOLDEN = {
     "malformed_raw": (0, ["-r", "@malformed_raw"]),
     "truncated": (0, ["-r", "@truncated"]),
     "empty": (0, ["-r", "@empty"]),
+    "filter": (0, ["-r", "@valid_basic", "-f", "udp or icmp"]),
     "unsupported_link": (1, ["-r", "@unsupported_link"]),
 }
 
@@ -102,6 +106,72 @@ def test_stdin(suite):
         piped = suite.run(["-r", "-"], stdin=f)
     direct = suite.run(["-r", "@valid_basic"])
     suite.check("read from stdin", piped.stdout == direct.stdout and piped.returncode == 0)
+
+
+def test_filter(suite):
+    bad = suite.run(["-r", "@valid_basic", "-f", "tcp prot 1"])
+    suite.check("bad filter", bad.returncode == 1 and b"bad filter" in bad.stderr)
+
+
+def test_save(suite):
+    with tempfile.TemporaryDirectory() as directory:
+        saved = os.path.join(directory, "saved.pcap")
+        first = suite.run(["-r", "@valid_basic", "-f", "tcp", "-w", saved])
+        again = suite.run(["-r", saved])
+        suite.check("saved file reads back the same",
+                    first.returncode == 0 and first.stdout == again.stdout and first.stdout != b"")
+
+        with open(saved, "rb") as f:
+            before = f.read()
+        os.symlink(saved, saved + ".link")
+        clash = suite.run(["-r", saved, "-w", saved + ".link"])
+        with open(saved, "rb") as f:
+            after = f.read()
+        suite.check("input is never overwritten", clash.returncode == 1 and before == after)
+    full = suite.run(["-r", "@valid_basic", "-w", "/dev/full"])
+    suite.check("full disk with -w", full.returncode == 1, full.stderr.decode())
+
+
+def wait_for_handler(pid, signum):
+    """Waits until the process catches signum, so that the test has no race."""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        with open(f"/proc/{pid}/status", encoding="ascii") as f:
+            caught = next(line for line in f if line.startswith("SigCgt"))
+        if int(caught.split()[1], 16) >> (signum - 1) & 1:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_interrupt(suite):
+    """SIGINT while blocked on an endless input: clean exit, with the summary."""
+    with open(suite.path("valid_basic"), "rb") as f:
+        capture = f.read()
+    with subprocess.Popen([suite.binary, "-r", "-"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        process.stdin.write(capture)
+        process.stdin.flush()  # and the pipe stays open
+        suite.check("handler installed", wait_for_handler(process.pid, signal.SIGINT))
+        time.sleep(0.2)  # let it consume the packets and block again
+        process.send_signal(signal.SIGINT)
+        held_open, process.stdin = process.stdin, None  # EOF would hide a hang
+        out, err = process.communicate(timeout=30)
+        held_open.close()
+    suite.check("SIGINT ends cleanly", process.returncode == 0 and b"packets read" in err and
+                b"pktscope:" not in err, f"{process.returncode}\n{err.decode()}")
+    suite.check("SIGINT keeps the output", out.count(b"\n") == int(err.split()[0]))
+
+
+def test_live_errors(suite):
+    unknown = suite.run(["-i", "nosuchif0"])
+    suite.check("unknown interface", unknown.returncode == 1 and unknown.stderr != b"")
+    if os.geteuid() == 0:
+        return  # root has the permission whose absence is tested below
+    denied = suite.run(["-i", "lo", "-c", "1"])
+    suite.check("no permission: useful message", denied.returncode == 1 and
+                b"setcap cap_net_raw=eip" in denied.stderr and
+                os.path.realpath(suite.binary).encode() in denied.stderr, denied.stderr.decode())
 
 
 def main(argv):

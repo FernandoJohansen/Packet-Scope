@@ -39,6 +39,22 @@ void output_json_string(FILE *out, const uint8_t *bytes, size_t len)
     fputc('"', out);
 }
 
+/* Even interface names are escaped: a container can choose the name of its own. */
+void output_interface(FILE *out, const struct capture_interface *interface)
+{
+    output_escaped(out, (const uint8_t *)interface->name, strlen(interface->name));
+    if (interface->up)
+        fputs(" [up]", out);
+    if (interface->loopback)
+        fputs(" [loopback]", out);
+    if (interface->description != NULL) {
+        fputs("  ", out);
+        output_escaped(out, (const uint8_t *)interface->description,
+                       strlen(interface->description));
+    }
+    fputc('\n', out);
+}
+
 /* UTC, so that the output does not depend on the machine that runs it. */
 static void format_time(int64_t ts_us, char text[TIME_TEXT_LEN])
 {

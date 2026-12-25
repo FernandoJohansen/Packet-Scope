@@ -41,3 +41,20 @@ Decisões pequenas, com a opção escolhida e o motivo. Em ordem de fase.
 - **Bytes fora do ASCII viram `\xNN` no terminal e `\u00NN` no JSON.** 0x80-0x9F são controles C1,
   que alguns terminais interpretam como escape; por isso UTF-8 também não passa.
 - **Mensagens geradas pela própria libpcap não ficam nos arquivos esperados**: mudam entre versões.
+
+## Fase 3: captura ao vivo
+
+- **Sem modo promíscuo.** A ferramenta serve para ver o tráfego da própria máquina; em Wi-Fi o modo
+  quase não muda nada, e desligado é o padrão menos invasivo.
+- **Privilégios caem antes do filtro e do `-w`.** Compilar o filtro é parsing de texto, e o arquivo
+  deve pertencer ao usuário. O mesmo caminho vale para `-r` com sudo.
+- **Login direto como root só gera aviso**: não há um usuário original para o qual voltar.
+- **`SUDO_UID=0` é erro, não exceção.** "Abandonar" root para virar root seria um falso sucesso.
+- **Com `setcap`, a `CAP_NET_RAW` continua no processo.** Zerá-la exigiria a libcap ou a syscall
+  direta; a única dependência permitida é a libpcap. Fica documentado como limitação.
+- **Filtro inválido retorna 1, não 2**: só dá para validá-lo depois de abrir a fonte, porque a
+  compilação depende do link type.
+- **`-w` recusa o arquivo de entrada comparando inode**, para pegar também links simbólicos.
+- **Timestamps em microssegundos**, inclusive no `-w`: um pcap de nanossegundos perde precisão.
+- **SIGINT sem `SA_RESTART` e com `SA_RESETHAND`**: uma leitura bloqueada retorna, e um segundo
+  Ctrl+C mata o processo se o encerramento travar.

@@ -1,7 +1,10 @@
 # Packet Scope
 
-O `pktscope` é um analisador de pacotes de rede de linha de comando, em C17, sobre a libpcap. Decodifica tráfego de uma
-interface ao vivo ou de um arquivo, acompanha conexões, lê DNS e aponta port scans.
+[![ci](https://github.com/FernandoJohansen/Packet-Scope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FernandoJohansen/Packet-Scope/actions/workflows/ci.yml)
+
+O `pktscope` é um analisador de pacotes de rede de linha de comando, em C17, sobre a libpcap.
+Decodifica tráfego de uma interface ao vivo ou de um arquivo, acompanha conexões, lê DNS e aponta
+port scans.
 
 O foco é tratar todo byte de pacote como hostil: decodificador puro com checagem de limites, fuzzing,
 sanitizers e testes de tamanhos mentirosos em cada camada.
@@ -111,6 +114,8 @@ make -j2 fuzz             # libFuzzer, 60 s por alvo (FUZZ_TIME=n para mudar)
 - A saída é comparada com arquivos revisados em `tests/expected`.
 - 3000 pacotes corrompidos ao acaso passam por todas as visões; a saída precisa continuar em ASCII
   imprimível e JSON válido.
+- Um binário de teste dispara SIGINT e SIGTERM logo depois de a captura ser liberada, para provar que
+  o handler de sinal não consegue mais tocá-la.
 - Os dois alvos de fuzzing rodaram 5 minutos cada com o clang 23.1.7: 52,8 milhões de entradas no
   decodificador e 14,3 milhões no DNS, sem nenhum crash. Como controle, erros de um byte plantados de
   propósito foram achados em menos de 20 segundos. O CI repete 60 segundos por alvo.

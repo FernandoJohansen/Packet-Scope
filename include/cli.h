@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 
-#define PKTSCOPE_VERSION "1.0.0"
+#define PKTSCOPE_VERSION "0.1.0"
 
 enum {
     EXIT_OK = 0,

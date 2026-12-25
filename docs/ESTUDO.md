@@ -72,8 +72,10 @@ apareceram lendo a saída, revisando o código e testando os próprios testes:
    `test_output.c`.
 2. **Handler de sinal com ponteiro solto** (`main.c`). O handler usa um ponteiro global para a captura.
    Um Ctrl+C depois de `capture_close` chamaria `pcap_breakloop` em memória liberada. Achado em
-   revisão, antes do commit. Correção: `restore_signal_handlers` antes de fechar. Não há teste
-   automático: a janela é de microssegundos.
+   revisão, antes do commit. Correção: `restore_signal_handlers` antes de fechar. A janela
+   é de microssegundos, então o teste não depende de sorte: `signal_after_close.c` intercepta
+   `pcap_close` com `--wrap` do linker e dispara o sinal logo depois da liberação. Recoloquei o bug de
+   propósito, e o teste falhou.
 3. **`-l` retornava 0 com o disco cheio** (`main.c`, `list_interfaces`). A saída é bufferizada, e o
    erro só aparece no `fflush`. Correção: `flush_stdout`, com teste usando `/dev/full`.
 4. **Dependência circular** entre `capture.c` e `output.c`, porque a listagem de interfaces imprimia

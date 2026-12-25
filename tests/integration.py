@@ -205,6 +205,22 @@ def test_interrupt(suite):
     suite.check("SIGINT keeps the output", out.count(b"\n") == int(err.split()[0]))
 
 
+def test_signal_after_close(suite):
+    """A signal that lands after the capture is freed must not reach our handler.
+
+    With the default action restored the process dies from the signal; a handler
+    still installed would run on freed memory and let the process go on.
+    """
+    binary = os.path.join(os.path.dirname(suite.binary), "tests", "signal_after_close")
+    for name, signum in (("INT", signal.SIGINT), ("TERM", signal.SIGTERM)):
+        result = subprocess.run([binary, "-r", suite.path("valid_basic")], timeout=30,
+                                capture_output=True, check=False,
+                                env={**os.environ, "TEST_SIGNAL": name})
+        suite.check(f"SIG{name} after close", result.returncode == -signum and
+                    b"packets read" in result.stderr,
+                    f"{result.returncode}\n{result.stderr.decode()}")
+
+
 def test_live_errors(suite):
     unknown = suite.run(["-i", "nosuchif0"])
     suite.check("unknown interface", unknown.returncode == 1 and unknown.stderr != b"")

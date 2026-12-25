@@ -37,6 +37,7 @@ OBJS     := $(SRCS:src/%.c=$(BUILD)/src/%.o)
 LIB_OBJS := $(filter-out $(BUILD)/src/main.o,$(OBJS))
 TESTS    := $(patsubst tests/%.c,$(BUILD)/tests/%,$(sort $(wildcard tests/test_*.c)))
 PCAPS    := $(BUILD)/pcaps
+SIGNAL_BIN := $(BUILD)/tests/signal_after_close
 FUZZERS  := decode dns
 FUZZ_BUILD := build/fuzz
 
@@ -68,6 +69,10 @@ $(BUILD)/tests/%.o: tests/%.c
 $(BUILD)/tests/%: $(BUILD)/tests/%.o $(LIB_OBJS)
 	$(CC) $(ALL_LDFLAGS) $^ $(LDLIBS) -o $@
 
+# pktscope itself, except that pcap_close is intercepted to deliver a signal.
+$(SIGNAL_BIN): $(SIGNAL_BIN).o $(OBJS)
+	$(CC) $(ALL_LDFLAGS) -Wl,--wrap=pcap_close $^ $(LDLIBS) -o $@
+
 $(PCAPS)/.stamp: tests/gen_pcaps.py
 	@mkdir -p $(PCAPS)
 	python3 tests/gen_pcaps.py $(PCAPS)
@@ -82,7 +87,7 @@ check: $(RUN_TESTS) run-integration
 $(RUN_TESTS): %.run: % $(PCAPS)/.stamp
 	@$< $(PCAPS)
 
-run-integration: $(BIN) $(PCAPS)/.stamp
+run-integration: $(BIN) $(SIGNAL_BIN) $(PCAPS)/.stamp
 	@python3 tests/integration.py $(BIN) $(PCAPS)
 
 # Fuzzing always uses clang: libFuzzer ships with it.
@@ -123,4 +128,4 @@ clean:
 # Without this, a killed or failed command could leave a target that looks done.
 .DELETE_ON_ERROR:
 
--include $(OBJS:.o=.d) $(TESTS:=.d)
+-include $(OBJS:.o=.d) $(TESTS:=.d) $(SIGNAL_BIN).d

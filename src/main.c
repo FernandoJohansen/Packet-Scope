@@ -6,6 +6,7 @@
 #include "capture.h"
 #include "cli.h"
 #include "decode.h"
+#include "detect.h"
 #include "dns.h"
 #include "flow.h"
 #include "output.h"
@@ -14,7 +15,8 @@ struct app {
     struct cli_options opts;
     struct capture *capture;
     enum link_type link;
-    struct flow_table *flows; /* only with --flows */
+    struct flow_table *flows;  /* only with --flows */
+    struct detector *detector; /* only with --detect */
     bool out_of_memory;
     uint64_t packets;
     uint64_t truncated;
@@ -105,6 +107,18 @@ static void show_flow(void *user, const struct flow *flow, enum flow_end reason)
         output_flow_text(stdout, flow, reason);
 }
 
+static void detect_scan(const struct app *app, const struct capture_packet *raw,
+                        const struct packet *pkt)
+{
+    struct scan_alert alert;
+    if (!detector_add(app->detector, pkt, raw->ts_us, &alert))
+        return;
+    if (app->opts.json)
+        output_alert_json(stdout, &alert);
+    else
+        output_alert_text(stderr, &alert);
+}
+
 static void handle_packet(void *user, const struct capture_packet *raw)
 {
     struct app *app = user;
@@ -115,7 +129,9 @@ static void handle_packet(void *user, const struct capture_packet *raw)
         status = show_dns(app, raw, &pkt);
     if (app->flows != NULL && !flow_table_add(app->flows, &pkt, raw->ts_us, raw->wire_len))
         app->out_of_memory = true;
-    if (!app->opts.dns && !app->opts.flows)
+    if (app->detector != NULL)
+        detect_scan(app, raw, &pkt);
+    if (!app->opts.dns && !app->opts.flows && !app->opts.detect)
         show_packet(app, raw, &pkt);
     count_packet(app, status);
     if (app->out_of_memory || ferror(stdout)) /* stdout: disk full, for instance */
@@ -164,27 +180,44 @@ static bool open_capture(struct app *app, char error[CAPTURE_ERROR_LEN])
            capture_save_to(app->capture, app->opts.write_path, error);
 }
 
+static bool prepare_flows(struct app *app, const struct siphash_key *seed)
+{
+    struct flow_config config = {
+        .max_flows = FLOW_DEFAULT_MAX,
+        .max_buckets = FLOW_DEFAULT_MAX_BUCKETS,
+        .idle_us = FLOW_DEFAULT_IDLE_US,
+        .seed = *seed,
+    };
+    app->flows = flow_table_create(&config, show_flow, app);
+    if (app->flows != NULL && !app->opts.json)
+        output_flow_header(stdout);
+    return app->flows != NULL;
+}
+
+static bool prepare_detector(struct app *app, const struct siphash_key *seed)
+{
+    struct detect_config config = {
+        .ports = app->opts.scan_ports,
+        .window_us = (int64_t)app->opts.scan_window * 1000000,
+        .seed = *seed,
+    };
+    app->detector = detector_create(&config);
+    return app->detector != NULL;
+}
+
 /* Creates the state that the chosen views need. */
 static bool prepare_views(struct app *app, char error[CAPTURE_ERROR_LEN])
 {
     struct siphash_key seed;
-    if (!app->opts.flows)
-        return true;
     if (getrandom(&seed, sizeof seed, 0) != (ssize_t)sizeof seed) {
         snprintf(error, CAPTURE_ERROR_LEN, "cannot get random bytes");
         return false;
     }
-    struct flow_config config = {.max_flows = FLOW_DEFAULT_MAX,
-                                 .max_buckets = FLOW_DEFAULT_MAX_BUCKETS,
-                                 .idle_us = FLOW_DEFAULT_IDLE_US,
-                                 .seed = seed};
-    app->flows = flow_table_create(&config, show_flow, app);
-    if (app->flows == NULL) {
+    if ((app->opts.flows && !prepare_flows(app, &seed)) ||
+        (app->opts.detect && !prepare_detector(app, &seed))) {
         snprintf(error, CAPTURE_ERROR_LEN, "out of memory");
         return false;
     }
-    if (!app->opts.json)
-        output_flow_header(stdout);
     return true;
 }
 
@@ -238,6 +271,7 @@ cleanup:
     restore_signal_handlers();
     capture_close(app->capture);
     flow_table_destroy(app->flows);
+    detector_destroy(app->detector);
     return exit_code;
 }
 

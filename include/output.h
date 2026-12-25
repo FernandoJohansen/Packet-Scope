@@ -7,6 +7,7 @@
 
 #include "capture.h"
 #include "decode.h"
+#include "detect.h"
 #include "dns.h"
 #include "flow.h"
 
@@ -32,6 +33,9 @@ void output_dns_json(FILE *out, const struct capture_packet *raw, const struct p
 void output_flow_header(FILE *out);
 void output_flow_text(FILE *out, const struct flow *flow, enum flow_end reason);
 void output_flow_json(FILE *out, const struct flow *flow, enum flow_end reason);
+
+void output_alert_text(FILE *out, const struct scan_alert *alert);
+void output_alert_json(FILE *out, const struct scan_alert *alert);
 
 void output_hexdump(FILE *out, const uint8_t *data, size_t len);
 

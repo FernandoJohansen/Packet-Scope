@@ -96,3 +96,27 @@ Decisões pequenas, com a opção escolhida e o motivo. Em ordem de fase.
 - **Um SYN em um fluxo já encerrado abre outro fluxo** (`reused`), porque portas são recicladas.
 - **`max_buckets` na configuração** permite forçar colisões no teste com um bucket só, em vez de
   depender de sorte ou de copiar o layout da chave.
+
+## Fase 6: detecção de port scan
+
+- **Janela deslizante exata**: guarda o último horário de cada porta, e conta as que têm no máximo S
+  segundos. Janelas fixas perderiam um scan dividido entre duas delas. O limite é inclusivo.
+- **Depois de um alerta, o par fica mudo por uma janela** e a contagem recomeça do zero. Um scan
+  contínuo gera um alerta por janela, não um por pacote.
+- **Tabela associativa por conjuntos (1024 x 8), alocada uma vez.** O detector não aloca depois de
+  criado, então não existe falta de memória no meio da captura, nem crescimento por ataque. O pior
+  caso é 8192 pares x 1024 portas x 16 bytes = 128 MiB; com 20 portas, 2,5 MiB.
+- **O preço disso**: com mais de 8 pares ativos no mesmo conjunto, o menos recente é esquecido e um
+  scan pode passar. A distribuição usa SipHash, para um atacante não poder escolher o conjunto.
+- **Alertas em texto vão para stderr**, como especificado; com `--json`, saem em stdout.
+
+Limitações conhecidas da detecção:
+
+- **Scan lento**: abaixo de N portas por S segundos não há alerta. `--scan-window` maior ajuda, com
+  mais falsos positivos.
+- **Scan distribuído**: a contagem é por par origem/destino. Muitas origens com poucas portas cada
+  uma, ou uma origem varrendo muitas máquinas na mesma porta, não são vistas.
+- **Outros tipos de scan**: FIN, NULL, Xmas, ACK e UDP não enviam SYN e não são contados.
+- **Falsos positivos**: FTP passivo, clientes P2P, balanceadores e ferramentas de monitoramento abrem
+  muitas portas legítimas. O endereço de origem também pode ser forjado: um alerta é um indício.
+- **Inundação de origens forjadas** pode expulsar da tabela o par que faz o scan de verdade.

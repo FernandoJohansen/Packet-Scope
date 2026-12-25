@@ -465,6 +465,32 @@ def flow_captures():
     return {"flows": pcap(packets)}
 
 
+# ---- port scans ----
+
+def scan_packets(ports, step=0.1, start=0.0):
+    """SYNs from SCANNER, each one refused: the RST must not hide the scan."""
+    packets = []
+    for i in range(ports):
+        when = start + i * step
+        packets.append((when, tcp4(SCANNER, CLIENT, 50000, 1 + i, SYN)))
+        packets.append((when + 0.001, tcp4(CLIENT, SCANNER, 1 + i, 50000, RST | ACK)))
+    return packets
+
+
+def scan_captures():
+    browsing = [p for i in range(200) for p in tcp_connection(i * 0.1, 41000 + i)]
+    browsing.sort(key=lambda packet: packet[0])
+    scan6 = [(i * 0.1, tcp6(SERVER6, CLIENT6, 50000, 1 + i, SYN)) for i in range(20)]
+    return {
+        "scan": pcap(scan_packets(60)),
+        "scan_19": pcap(scan_packets(19)),
+        "scan_20": pcap(scan_packets(20)),
+        "scan_slow": pcap(scan_packets(60, step=1.0)),
+        "scan_ipv6": pcap(scan6),
+        "scan_none": pcap(browsing),  # 200 connections to the same port
+    }
+
+
 def decoder_captures():
     return {
         "valid_basic": pcap(basic_packets()),
@@ -485,7 +511,7 @@ def decoder_captures():
 
 
 def captures():
-    return {**decoder_captures(), **dns_captures(), **flow_captures()}
+    return {**decoder_captures(), **dns_captures(), **flow_captures(), **scan_captures()}
 
 
 def write(path, data):

@@ -73,9 +73,17 @@ $(PCAPS)/.stamp: tests/gen_pcaps.py
 	python3 tests/gen_pcaps.py $(PCAPS)
 	@touch $@
 
-check: $(BIN) $(TESTS) $(PCAPS)/.stamp
-	@set -e; for t in $(TESTS); do $$t $(PCAPS); done
-	python3 tests/integration.py $(BIN) $(PCAPS)
+# One target per test program, so that `make -j` runs them side by side.
+RUN_TESTS := $(TESTS:%=%.run)
+
+check: $(RUN_TESTS) run-integration
+
+.PHONY: run-integration $(RUN_TESTS)
+$(RUN_TESTS): %.run: % $(PCAPS)/.stamp
+	@$< $(PCAPS)
+
+run-integration: $(BIN) $(PCAPS)/.stamp
+	@python3 tests/integration.py $(BIN) $(PCAPS)
 
 # Fuzzing always uses clang: libFuzzer ships with it.
 $(FUZZ_BUILD)/fuzz_%: fuzz/fuzz_%.c src/%.c $(wildcard include/*.h)
@@ -107,5 +115,8 @@ install: all
 
 clean:
 	rm -rf build pktscope
+
+# Without this, a killed or failed command could leave a target that looks done.
+.DELETE_ON_ERROR:
 
 -include $(OBJS:.o=.d) $(TESTS:=.d)

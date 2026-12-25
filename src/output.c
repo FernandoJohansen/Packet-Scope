@@ -619,6 +619,32 @@ void output_flow_json(FILE *out, const struct flow *flow, enum flow_end reason)
             flow->from_server.bytes, flow_end_name(reason));
 }
 
+/* ---- alerts ---- */
+
+void output_alert_text(FILE *out, const struct scan_alert *alert)
+{
+    char when[TIME_TEXT_LEN];
+    int64_t duration = alert->last_us - alert->first_us;
+    format_time(alert->last_us, when);
+    fprintf(out, "ALERT %s port scan: ", when);
+    print_addr(out, &alert->src);
+    fputs(" > ", out);
+    print_addr(out, &alert->dst);
+    fprintf(out, ", %u distinct ports in %" PRId64 ".%06" PRId64 " s\n", alert->ports,
+            duration / 1000000, duration % 1000000);
+}
+
+void output_alert_json(FILE *out, const struct scan_alert *alert)
+{
+    char first[TIME_TEXT_LEN];
+    format_time(alert->first_us, first);
+    json_begin(out, "alert", alert->last_us);
+    fputs(",\"alert\":\"port_scan\"", out);
+    json_addr(out, "src", &alert->src);
+    json_addr(out, "dst", &alert->dst);
+    fprintf(out, ",\"ports\":%u,\"first_ts\":\"%s\"}\n", alert->ports, first);
+}
+
 /* ---- hex dump ---- */
 
 void output_hexdump(FILE *out, const uint8_t *data, size_t len)

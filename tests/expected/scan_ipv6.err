@@ -1,0 +1,2 @@
+ALERT 2024-01-01T00:00:01.900000Z port scan: 2001:db8::80 > 2001:db8::10, 20 distinct ports in 1.900000 s
+20 packets read, 0 malformed, 0 truncated

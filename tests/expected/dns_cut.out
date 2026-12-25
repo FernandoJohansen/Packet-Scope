@@ -1,0 +1,2 @@
+2024-01-01T00:00:00.000000Z 192.0.2.53:53 > 192.0.2.10:40053 DNS response id=0x1003 NOERROR MX example.com [truncated: dns]
+    answer: example.com 300 MX 10 mail.example.com

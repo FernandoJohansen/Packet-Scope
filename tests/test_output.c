@@ -28,7 +28,8 @@ static void test_terminal_escaping(void)
     CHECK(renders_as(output_escaped, "plain text", 10, "plain text"));
     CHECK(renders_as(output_escaped, "\x1b[31m", 5, "\\x1b[31m"));
     CHECK(renders_as(output_escaped, "a\nb\0c", 5, "a\\x0ab\\x00c"));
-    CHECK(renders_as(output_escaped, "\\x1b", 4, "\\\\x1b")); /* cannot fake an escape */
+    CHECK(renders_as(output_escaped, "\\x1b", 4, "\\\\x1b"));       /* cannot fake an escape */
+    CHECK(renders_as(output_escaped, "a\" \"b", 5, "a\\\" \\\"b")); /* nor close the quotes */
     CHECK(renders_as(output_escaped, "\x9b\x7f\xff", 3, "\\x9b\\x7f\\xff")); /* 0x9b: 8-bit CSI */
 }
 

@@ -304,6 +304,132 @@ def truncated_packets():
     return [(i * 0.001, frame[:cut], len(frame)) for i, (frame, cut) in enumerate(cuts)]
 
 
+# ---- DNS ----
+
+A, NS, CNAME, PTR, MX, TXT, AAAA, OPT = 1, 2, 5, 12, 15, 16, 28, 41
+QNAME_AT = 12  # the first question starts right after the header
+
+
+def labels(*parts):
+    return b"".join(bytes([len(p)]) + p for p in parts)
+
+
+def name(text):
+    return labels(*text.encode().split(b".")) + b"\0"
+
+
+def pointer(offset):
+    return struct.pack("!H", 0xC000 | offset)
+
+
+def question(qname, qtype):
+    return qname + struct.pack("!HH", qtype, 1)
+
+
+def record(owner, rtype, rdata, *, ttl=300, rclass=1, rdlength=None):
+    length = len(rdata) if rdlength is None else rdlength
+    return owner + struct.pack("!HHIH", rtype, rclass, ttl, length) + rdata
+
+
+def dns(ident, flags, questions=(), answers=(), authority=(), additional=(), counts=None):
+    sections = (questions, answers, authority, additional)
+    counts = counts or [len(s) for s in sections]
+    return struct.pack("!HH4H", ident, flags, *counts) + b"".join(b"".join(s) for s in sections)
+
+
+QUERY, RESPONSE, NXDOMAIN, TC = 0x0100, 0x8180, 0x8183, 0x0200
+
+
+def dns_messages():
+    """(is response, message) pairs, all valid."""
+    q = question(name("example.com"), A)
+    com = QNAME_AT + 8  # "com" inside "example.com"
+    here = pointer(QNAME_AT)
+    reverse = name("10.2.0.192.in-addr.arpa")
+    edns = record(b"\0", OPT, b"", rclass=1232, ttl=0)
+    longest = labels(b"a" * 63, b"b" * 63, b"c" * 63, b"d" * 61) + b"\0"  # 255 bytes
+    many = [record(here, A, packed(f"198.51.100.{i}")) for i in range(1, 36)]
+    return [
+        (False, dns(0x1001, QUERY, [q], additional=[edns])),
+        (True, dns(0x1001, RESPONSE, [q], [record(here, A, packed(SERVER))], additional=[edns])),
+        (True, dns(0x1002, RESPONSE, [question(name("www.example.com"), AAAA)], [
+            record(here, CNAME, labels(b"web") + pointer(QNAME_AT + 4)),
+            record(name("web.example.com"), AAAA, packed(SERVER6))])),
+        (True, dns(0x1003, RESPONSE, [question(name("example.com"), MX)], [
+            record(here, MX, struct.pack("!H", 10) + labels(b"mail") + here)],
+            [record(here, NS, labels(b"ns1") + here)],
+            [record(labels(b"ns1") + here, A, packed(DNS_SERVER))])),
+        (True, dns(0x1004, RESPONSE, [question(reverse, PTR)], [
+            record(here, PTR, name("host.example.com"))])),
+        (True, dns(0x1005, RESPONSE, [question(name("example.com"), TXT)], [
+            record(here, TXT, labels(b"v=spf1 -all", b"", b'quo"te \\ \x1b[2J\xff'))])),
+        (True, dns(0x1006, NXDOMAIN, [question(name("missing.example.com"), A)])),
+        (True, dns(0x1007, RESPONSE | TC, [q])),
+        # Hostile names: legal on the wire, dangerous on a terminal.
+        (False, dns(0x1008, QUERY, [question(labels(b"\x1b[31mred", b"a.b", b"x\ny") + b"\0", A)])),
+        (False, dns(0x1009, QUERY, [question(longest, A)])),
+        (False, dns(0x100A, QUERY, [question(b"\0", NS)])),  # the root itself
+        (True, dns(0x100B, RESPONSE, [q], many)),  # more records than are stored
+        (True, dns(0x100C, RESPONSE, [question(name("example.com"), 65)], [
+            record(here, 65, b"\0\1\0"), record(pointer(com), A, b"xyz", rclass=3)])),
+    ]
+
+
+def dns_malformed_messages():
+    q = question(name("example.com"), A)
+    here = pointer(QNAME_AT)
+    after = QNAME_AT + len(q)  # where the first answer starts
+
+    def query(qname):
+        return dns(0x2000, QUERY, [question(qname, A)])
+
+    def answer(*args, **kw):
+        return dns(0x2001, RESPONSE, [q], [record(*args, **kw)])
+
+    return [
+        b"",
+        b"\x20\x00\x01",  # header cut
+        query(here),  # pointer to itself
+        query(labels(b"a") + here),  # cycle through its own first label
+        answer(pointer(after + 2) + pointer(after), A, b"\0" * 4),  # forward, then back
+        query(pointer(0x3FFF)),  # outside the packet
+        query(pointer(4)),  # into the header
+        query(b"\x40" + b"a" * 64 + b"\0"),  # 64-byte label
+        query(b"\x80" + b"a" * 128 + b"\0"),  # reserved label type
+        query(labels(b"a" * 63, b"b" * 63, b"c" * 63, b"d" * 62) + b"\0"),  # 256 bytes
+        dns(0x2002, RESPONSE, [q], counts=[1, 65535, 65535, 65535]),  # false counts
+        dns(0x2003, QUERY, [q], counts=[65535, 0, 0, 0]),
+        answer(here, A, b"\0" * 4, rdlength=4000),  # RDATA beyond the packet
+        answer(here, A, b"\0" * 3),  # wrong address sizes
+        answer(here, AAAA, b"\0" * 4),
+        answer(here, CNAME, name("a.example") + b"!"),  # bytes left after the name
+        answer(here, CNAME, name("a.example"), rdlength=4),  # name beyond the RDATA
+        answer(here, MX, b"\0"),
+        answer(here, TXT, b"\x05abc"),  # string beyond the RDATA
+        answer(here, TXT, b""),
+    ]
+
+
+def dns_frame(is_response, message):
+    if is_response:
+        return udp4(DNS_SERVER, CLIENT, 53, 40053, message)
+    return udp4(CLIENT, DNS_SERVER, 40053, 53, message)
+
+
+def dns_captures():
+    valid = [dns_frame(*item) for item in dns_messages()]
+    # An answer over IPv6, and traffic that --dns must ignore.
+    valid.append(ether(ipv6(SERVER6, CLIENT6, UDP, udp(SERVER6, CLIENT6, 53, 40053,
+                                                       dns_messages()[1][1])), 0x86DD))
+    valid.append(udp4(CLIENT, SERVER, 1111, 2222, b"not dns"))
+    whole = dns_frame(True, dns_messages()[3][1])
+    return {
+        "valid_dns": pcap(valid),
+        "dns_malformed": pcap([dns_frame(m[2:3] >= b"\x80", m) for m in dns_malformed_messages()]),
+        "dns_cut": pcap([(0, whole[:100], len(whole))]),
+    }
+
+
 def decoder_captures():
     return {
         "valid_basic": pcap(basic_packets()),
@@ -324,7 +450,7 @@ def decoder_captures():
 
 
 def captures():
-    return decoder_captures()
+    return {**decoder_captures(), **dns_captures()}
 
 
 def write(path, data):

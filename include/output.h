@@ -7,8 +7,10 @@
 
 #include "capture.h"
 #include "decode.h"
+#include "dns.h"
 
-/* Printable ASCII is kept; anything else becomes \xNN and '\' becomes "\\". */
+/* Printable ASCII is kept and anything else becomes \xNN. '\' and '"' get a
+ * backslash, so the text cannot fake an escape nor close the quotes around it. */
 void output_escaped(FILE *out, const uint8_t *bytes, size_t len);
 
 /* Writes a quoted JSON string. Bytes above 0x7F become \u00NN, so the output is
@@ -19,6 +21,13 @@ void output_interface(FILE *out, const struct capture_interface *interface);
 
 void output_packet_text(FILE *out, const struct capture_packet *raw, const struct packet *pkt);
 void output_packet_json(FILE *out, const struct capture_packet *raw, const struct packet *pkt);
+
+/* status is the verdict on the DNS message as part of its packet. */
+void output_dns_text(FILE *out, const struct capture_packet *raw, const struct packet *pkt,
+                     const struct dns_message *dns, enum decode_status status);
+void output_dns_json(FILE *out, const struct capture_packet *raw, const struct packet *pkt,
+                     const struct dns_message *dns, enum decode_status status);
+
 void output_hexdump(FILE *out, const uint8_t *data, size_t len);
 
 #endif

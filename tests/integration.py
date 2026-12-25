@@ -35,6 +35,11 @@ GOLDEN = {
     "malformed_raw": (0, ["-r", "@malformed_raw"]),
     "truncated": (0, ["-r", "@truncated"]),
     "empty": (0, ["-r", "@empty"]),
+    "dns": (0, ["-r", "@valid_dns", "--dns"]),
+    "dns_json": (0, ["-r", "@valid_dns", "--dns", "--json"]),
+    "dns_malformed": (0, ["-r", "@dns_malformed", "--dns"]),
+    "dns_malformed_json": (0, ["-r", "@dns_malformed", "--dns", "--json"]),
+    "dns_cut": (0, ["-r", "@dns_cut", "--dns"]),
     "filter": (0, ["-r", "@valid_basic", "-f", "udp or icmp"]),
     "unsupported_link": (1, ["-r", "@unsupported_link"]),
 }

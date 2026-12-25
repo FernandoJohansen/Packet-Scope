@@ -5,6 +5,7 @@
 #include "capture.h"
 #include "cli.h"
 #include "decode.h"
+#include "dns.h"
 #include "output.h"
 
 struct app {
@@ -64,12 +65,44 @@ static void show_packet(const struct app *app, const struct capture_packet *raw,
         output_hexdump(stdout, raw->data, raw->caplen);
 }
 
+static bool is_dns(const struct packet *pkt)
+{
+    return pkt->transport == LAYER_UDP && (pkt->src_port == DNS_PORT || pkt->dst_port == DNS_PORT);
+}
+
+/* A DNS message that ends early is only suspicious if its packet was complete. */
+static enum decode_status judge_dns(const struct packet *pkt, enum dns_status status)
+{
+    if (status == DNS_OK)
+        return pkt->status;
+    if (status == DNS_TRUNCATED && (pkt->status == DECODE_TRUNCATED || pkt->ip.more_fragments))
+        return DECODE_TRUNCATED;
+    return DECODE_MALFORMED;
+}
+
+static enum decode_status show_dns(const struct app *app, const struct capture_packet *raw,
+                                   const struct packet *pkt)
+{
+    struct dns_message dns;
+    enum decode_status status = judge_dns(pkt, dns_parse(pkt->payload, pkt->payload_len, &dns));
+    if (app->opts.json)
+        output_dns_json(stdout, raw, pkt, &dns, status);
+    else
+        output_dns_text(stdout, raw, pkt, &dns, status);
+    return status;
+}
+
 static void handle_packet(void *user, const struct capture_packet *raw)
 {
     struct app *app = user;
     struct packet pkt;
-    count_packet(app, decode_packet(app->link, raw->data, raw->caplen, &pkt));
-    show_packet(app, raw, &pkt);
+    enum decode_status status = decode_packet(app->link, raw->data, raw->caplen, &pkt);
+
+    if (app->opts.dns && is_dns(&pkt))
+        status = show_dns(app, raw, &pkt);
+    if (!app->opts.dns)
+        show_packet(app, raw, &pkt);
+    count_packet(app, status);
     if (ferror(stdout))
         capture_break(app->capture); /* disk full or closed pipe: stop early */
 }

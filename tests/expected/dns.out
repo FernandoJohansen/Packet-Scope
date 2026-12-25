@@ -1,0 +1,57 @@
+2024-01-01T00:00:00.000000Z 192.0.2.10:40053 > 192.0.2.53:53 DNS query id=0x1001 A example.com
+2024-01-01T00:00:00.001000Z 192.0.2.53:53 > 192.0.2.10:40053 DNS response id=0x1001 NOERROR A example.com
+    answer: example.com 300 A 198.51.100.80
+2024-01-01T00:00:00.002000Z 192.0.2.53:53 > 192.0.2.10:40053 DNS response id=0x1002 NOERROR AAAA www.example.com
+    answer: www.example.com 300 CNAME web.example.com
+    answer: web.example.com 300 AAAA 2001:db8::80
+2024-01-01T00:00:00.003000Z 192.0.2.53:53 > 192.0.2.10:40053 DNS response id=0x1003 NOERROR MX example.com
+    answer: example.com 300 MX 10 mail.example.com
+    authority: example.com 300 NS ns1.example.com
+    additional: ns1.example.com 300 A 192.0.2.53
+2024-01-01T00:00:00.004000Z 192.0.2.53:53 > 192.0.2.10:40053 DNS response id=0x1004 NOERROR PTR 10.2.0.192.in-addr.arpa
+    answer: 10.2.0.192.in-addr.arpa 300 PTR host.example.com
+2024-01-01T00:00:00.005000Z 192.0.2.53:53 > 192.0.2.10:40053 DNS response id=0x1005 NOERROR TXT example.com
+    answer: example.com 300 TXT "v=spf1 -all" "" "quo\"te \\ \x1b[2J\xff"
+2024-01-01T00:00:00.006000Z 192.0.2.53:53 > 192.0.2.10:40053 DNS response id=0x1006 NXDOMAIN A missing.example.com
+2024-01-01T00:00:00.007000Z 192.0.2.53:53 > 192.0.2.10:40053 DNS response id=0x1007 NOERROR A example.com [TC]
+2024-01-01T00:00:00.008000Z 192.0.2.10:40053 > 192.0.2.53:53 DNS query id=0x1008 A \027[31mred.a\.b.x\010y
+2024-01-01T00:00:00.009000Z 192.0.2.10:40053 > 192.0.2.53:53 DNS query id=0x1009 A aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+2024-01-01T00:00:00.010000Z 192.0.2.10:40053 > 192.0.2.53:53 DNS query id=0x100a NS .
+2024-01-01T00:00:00.011000Z 192.0.2.53:53 > 192.0.2.10:40053 DNS response id=0x100b NOERROR A example.com [3 entries omitted]
+    answer: example.com 300 A 198.51.100.1
+    answer: example.com 300 A 198.51.100.2
+    answer: example.com 300 A 198.51.100.3
+    answer: example.com 300 A 198.51.100.4
+    answer: example.com 300 A 198.51.100.5
+    answer: example.com 300 A 198.51.100.6
+    answer: example.com 300 A 198.51.100.7
+    answer: example.com 300 A 198.51.100.8
+    answer: example.com 300 A 198.51.100.9
+    answer: example.com 300 A 198.51.100.10
+    answer: example.com 300 A 198.51.100.11
+    answer: example.com 300 A 198.51.100.12
+    answer: example.com 300 A 198.51.100.13
+    answer: example.com 300 A 198.51.100.14
+    answer: example.com 300 A 198.51.100.15
+    answer: example.com 300 A 198.51.100.16
+    answer: example.com 300 A 198.51.100.17
+    answer: example.com 300 A 198.51.100.18
+    answer: example.com 300 A 198.51.100.19
+    answer: example.com 300 A 198.51.100.20
+    answer: example.com 300 A 198.51.100.21
+    answer: example.com 300 A 198.51.100.22
+    answer: example.com 300 A 198.51.100.23
+    answer: example.com 300 A 198.51.100.24
+    answer: example.com 300 A 198.51.100.25
+    answer: example.com 300 A 198.51.100.26
+    answer: example.com 300 A 198.51.100.27
+    answer: example.com 300 A 198.51.100.28
+    answer: example.com 300 A 198.51.100.29
+    answer: example.com 300 A 198.51.100.30
+    answer: example.com 300 A 198.51.100.31
+    answer: example.com 300 A 198.51.100.32
+2024-01-01T00:00:00.012000Z 192.0.2.53:53 > 192.0.2.10:40053 DNS response id=0x100c NOERROR TYPE65 example.com
+    answer: example.com 300 TYPE65 (3 bytes)
+    answer: com 300 A (3 bytes)
+2024-01-01T00:00:00.013000Z [2001:db8::80]:53 > [2001:db8::10]:40053 DNS response id=0x1001 NOERROR A example.com
+    answer: example.com 300 A 198.51.100.80

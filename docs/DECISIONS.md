@@ -58,3 +58,20 @@ Decisões pequenas, com a opção escolhida e o motivo. Em ordem de fase.
 - **Timestamps em microssegundos**, inclusive no `-w`: um pcap de nanossegundos perde precisão.
 - **SIGINT sem `SA_RESTART` e com `SA_RESETHAND`**: uma leitura bloqueada retorna, e um segundo
   Ctrl+C mata o processo se o encerramento travar.
+
+## Fase 4: DNS
+
+- **Ponteiros só podem apontar para antes do início do trecho que os contém.** Cada salto cai em uma
+  posição estritamente menor, então um ciclo é impossível por construção. O limite de 32 saltos
+  serve só para limitar o custo.
+- **Nomes ficam guardados em formato de rede, não como texto.** Um label pode conter `.`; juntar
+  tudo com pontos no parser perderia essa diferença. O texto usa `\.` e `\DDD` (RFC 1035).
+- **No máximo 4 perguntas e 32 registros são guardados por mensagem.** Os demais são validados e
+  contados em `omitted`. É o que permite a struct ter tamanho fixo e o parser não alocar.
+- **Contagem falsa só custa o tamanho da mensagem**: toda entrada consome bytes ou falha.
+- **DNS sobre TCP fica de fora**: exigiria remontagem de streams, que está fora do escopo. Também
+  não são vistos mDNS (porta 5353), DoT e DoH.
+- **Tipos sem decodificador aparecem como `TYPEn`** com o tamanho; `OPT` (EDNS) é omitido, porque
+  seus campos não significam o que o formato de registro sugere.
+- **Problemas de DNS só entram na contagem de malformados com `--dns`**, o único modo em que a
+  mensagem é interpretada.

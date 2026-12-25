@@ -16,8 +16,8 @@ static bool is_printable(uint8_t byte)
 void output_escaped(FILE *out, const uint8_t *bytes, size_t len)
 {
     for (size_t i = 0; i < len; i++) {
-        if (bytes[i] == '\\')
-            fputs("\\\\", out);
+        if (bytes[i] == '\\' || bytes[i] == '"')
+            fprintf(out, "\\%c", bytes[i]);
         else if (is_printable(bytes[i]))
             fputc(bytes[i], out);
         else
@@ -317,6 +317,219 @@ void output_packet_json(FILE *out, const struct capture_packet *raw, const struc
         fprintf(out, ",\"transport\":\"%s\"", layer_name(pkt->transport));
     json_transport(out, pkt);
     fprintf(out, ",\"payload_len\":%zu}\n", pkt->payload_len);
+}
+
+/* ---- DNS view ---- */
+
+static void format_dns_type(uint16_t type, char text[16])
+{
+    const char *name = dns_type_name(type);
+    if (name != NULL)
+        snprintf(text, 16, "%s", name);
+    else
+        snprintf(text, 16, "TYPE%u", type); /* RFC 3597 notation */
+}
+
+static void format_dns_rcode(uint8_t rcode, char text[16])
+{
+    static const char *const names[] = {"NOERROR",  "FORMERR", "SERVFAIL",
+                                        "NXDOMAIN", "NOTIMP",  "REFUSED"};
+    if (rcode < sizeof names / sizeof names[0])
+        snprintf(text, 16, "%s", names[rcode]);
+    else
+        snprintf(text, 16, "RCODE%u", rcode);
+}
+
+/* OPT is EDNS signaling dressed as a record: its fields have other meanings. */
+static bool is_real_record(const struct dns_record *record)
+{
+    return record->type != DNS_TYPE_OPT;
+}
+
+static void print_dns_name(FILE *out, const struct dns_name *name)
+{
+    char text[DNS_NAME_TEXT_LEN];
+    dns_name_to_text(name, text);
+    fputs(text, out);
+}
+
+static void json_dns_name(FILE *out, const char *key, const struct dns_name *name)
+{
+    char text[DNS_NAME_TEXT_LEN];
+    dns_name_to_text(name, text);
+    fprintf(out, "\"%s\":", key);
+    output_json_string(out, (const uint8_t *)text, strlen(text));
+}
+
+static void print_txt_text(FILE *out, const struct dns_record *record)
+{
+    for (size_t pos = 0; pos < record->rdata_len; pos += 1 + (size_t)record->rdata[pos]) {
+        fputs(pos > 0 ? " \"" : "\"", out);
+        output_escaped(out, record->rdata + pos + 1, record->rdata[pos]);
+        fputc('"', out);
+    }
+}
+
+static void print_rdata_text(FILE *out, const struct dns_record *record)
+{
+    if (!record->decoded) {
+        fprintf(out, "(%u bytes)", record->rdata_len);
+        return;
+    }
+    switch (record->type) {
+    case DNS_TYPE_A:
+    case DNS_TYPE_AAAA:
+        print_addr(out, &record->data.address);
+        break;
+    case DNS_TYPE_TXT:
+        print_txt_text(out, record);
+        break;
+    case DNS_TYPE_MX:
+        fprintf(out, "%u ", record->data.host.preference);
+        print_dns_name(out, &record->data.host.name);
+        break;
+    default:
+        print_dns_name(out, &record->data.host.name);
+        break;
+    }
+}
+
+static void print_record_text(FILE *out, const struct dns_record *record)
+{
+    static const char *const sections[] = {
+        [DNS_ANSWER] = "answer", [DNS_AUTHORITY] = "authority", [DNS_ADDITIONAL] = "additional"};
+    char type[16];
+    format_dns_type(record->type, type);
+    fprintf(out, "    %s: ", sections[record->section]);
+    print_dns_name(out, &record->name);
+    fprintf(out, " %" PRIu32 " %s ", record->ttl, type);
+    print_rdata_text(out, record);
+    fputc('\n', out);
+}
+
+void output_dns_text(FILE *out, const struct capture_packet *raw, const struct packet *pkt,
+                     const struct dns_message *dns, enum decode_status status)
+{
+    char when[TIME_TEXT_LEN];
+    char word[16];
+    format_time(raw->ts_us, when);
+    fprintf(out, "%s ", when);
+    print_endpoint(out, &pkt->ip.src, pkt->src_port);
+    fputs(" > ", out);
+    print_endpoint(out, &pkt->ip.dst, pkt->dst_port);
+    fprintf(out, " DNS %s id=0x%04x", dns->is_response ? "response" : "query", dns->id);
+    if (dns->is_response) {
+        format_dns_rcode(dns->rcode, word);
+        fprintf(out, " %s", word);
+    }
+    for (unsigned i = 0; i < dns->question_count; i++) {
+        format_dns_type(dns->questions[i].type, word);
+        fprintf(out, " %s ", word);
+        print_dns_name(out, &dns->questions[i].name);
+    }
+    if (dns->truncation_flag)
+        fputs(" [TC]", out);
+    if (dns->omitted > 0)
+        fprintf(out, " [%u entries omitted]", dns->omitted);
+    if (status != DECODE_OK)
+        fprintf(out, " [%s: dns]", status_name(status));
+    fputc('\n', out);
+    for (unsigned i = 0; i < dns->record_count; i++) {
+        if (is_real_record(&dns->records[i]))
+            print_record_text(out, &dns->records[i]);
+    }
+}
+
+/* One string per <length, bytes> item: joining them would lose the boundaries. */
+static void json_txt(FILE *out, const struct dns_record *record)
+{
+    fputs(",\"txt\":[", out);
+    for (size_t pos = 0; pos < record->rdata_len; pos += 1 + (size_t)record->rdata[pos]) {
+        if (pos > 0)
+            fputc(',', out);
+        output_json_string(out, record->rdata + pos + 1, record->rdata[pos]);
+    }
+    fputc(']', out);
+}
+
+static void json_rdata(FILE *out, const struct dns_record *record)
+{
+    if (!record->decoded) {
+        fprintf(out, ",\"rdata_len\":%u", record->rdata_len);
+        return;
+    }
+    switch (record->type) {
+    case DNS_TYPE_A:
+    case DNS_TYPE_AAAA:
+        json_addr(out, "address", &record->data.address);
+        break;
+    case DNS_TYPE_TXT:
+        json_txt(out, record);
+        break;
+    default:
+        if (record->type == DNS_TYPE_MX)
+            fprintf(out, ",\"preference\":%u", record->data.host.preference);
+        fputc(',', out);
+        json_dns_name(out, "target", &record->data.host.name);
+        break;
+    }
+}
+
+static void json_dns_section(FILE *out, const char *key, enum dns_section section,
+                             const struct dns_message *dns)
+{
+    const char *separator = "";
+    char type[16];
+    fprintf(out, ",\"%s\":[", key);
+    for (unsigned i = 0; i < dns->record_count; i++) {
+        const struct dns_record *record = &dns->records[i];
+        if (record->section != section || !is_real_record(record))
+            continue;
+        format_dns_type(record->type, type);
+        fprintf(out, "%s{", separator);
+        json_dns_name(out, "name", &record->name);
+        fprintf(out, ",\"rtype\":\"%s\",\"ttl\":%" PRIu32, type, record->ttl);
+        json_rdata(out, record);
+        fputc('}', out);
+        separator = ",";
+    }
+    fputc(']', out);
+}
+
+static void json_dns_questions(FILE *out, const struct dns_message *dns)
+{
+    char type[16];
+    fputs(",\"questions\":[", out);
+    for (unsigned i = 0; i < dns->question_count; i++) {
+        format_dns_type(dns->questions[i].type, type);
+        fputs(i > 0 ? ",{" : "{", out);
+        json_dns_name(out, "name", &dns->questions[i].name);
+        fprintf(out, ",\"qtype\":\"%s\"}", type);
+    }
+    fputc(']', out);
+}
+
+void output_dns_json(FILE *out, const struct capture_packet *raw, const struct packet *pkt,
+                     const struct dns_message *dns, enum decode_status status)
+{
+    char rcode[16];
+    json_begin(out, "dns", raw->ts_us);
+    fprintf(out, ",\"status\":\"%s\"", status_name(status));
+    json_addr(out, "src", &pkt->ip.src);
+    json_addr(out, "dst", &pkt->ip.dst);
+    fprintf(out, ",\"src_port\":%u,\"dst_port\":%u,\"id\":%u,\"response\":%s", pkt->src_port,
+            pkt->dst_port, dns->id, dns->is_response ? "true" : "false");
+    if (dns->is_response) {
+        format_dns_rcode(dns->rcode, rcode);
+        fprintf(out, ",\"rcode\":\"%s\"", rcode);
+    }
+    fprintf(out, ",\"tc\":%s,\"omitted\":%u", dns->truncation_flag ? "true" : "false",
+            dns->omitted);
+    json_dns_questions(out, dns);
+    json_dns_section(out, "answers", DNS_ANSWER, dns);
+    json_dns_section(out, "authority", DNS_AUTHORITY, dns);
+    json_dns_section(out, "additional", DNS_ADDITIONAL, dns);
+    fputs("}\n", out);
 }
 
 /* ---- hex dump ---- */

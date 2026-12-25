@@ -1,6 +1,6 @@
-# pktscope
+# Packet Scope
 
-Analisador de pacotes de rede de linha de comando, em C17, sobre a libpcap. Decodifica tráfego de uma
+O `pktscope` é um analisador de pacotes de rede de linha de comando, em C17, sobre a libpcap. Decodifica tráfego de uma
 interface ao vivo ou de um arquivo, acompanha conexões, lê DNS e aponta port scans.
 
 O foco é tratar todo byte de pacote como hostil: decodificador puro com checagem de limites, fuzzing,

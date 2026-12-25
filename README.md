@@ -1,6 +1,6 @@
-# pktscope
+# Packet Scope
 
-A command-line network packet analyzer in C17, built on libpcap. It decodes traffic from a live
+`pktscope` is a command-line network packet analyzer in C17, built on libpcap. It decodes traffic from a live
 interface or a capture file, tracks connections, reads DNS and flags port scans.
 
 The focus is on treating every packet byte as hostile: a pure, bounds-checked decoder, fuzzing,

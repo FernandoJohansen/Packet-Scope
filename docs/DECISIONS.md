@@ -19,3 +19,25 @@ Decisões pequenas, com a opção escolhida e o motivo. Em ordem de fase.
   por pacote.
 - **`--scan-ports` vai até 1024 e `--scan-window` até 3600.** O teto existe para que o pior caso de
   memória do detector seja calculável.
+
+## Fase 2: leitura e decodificação
+
+- **"Truncado" e "malformado" são coisas diferentes.** Se faltam bytes porque a captura acabou, é
+  truncado; se faltam porque um tamanho declarado não os permite, é malformado. A struct `view` em
+  `decode.c` lembra quem impôs o limite. Uma captura com snaplen curto não é um ataque.
+- **Um tamanho declarado maior que o capturado conta como truncado.** O decodificador só recebe
+  `caplen`, então não tem como saber se o cabeçalho mentiu ou se a captura cortou. O que foi
+  capturado continua sendo decodificado.
+- **Só `bytes.h` e, depois, `siphash.h` não têm um `.c`.** São funções `static inline` pequenas
+  usadas por mais de um módulo; a lista de arquivos em `src/` fica como foi especificada.
+- **Limites: 4 tags VLAN e 8 cabeçalhos de extensão IPv6.** Tráfego real usa até 2 e cerca de 3.
+  Passar do limite marca o pacote como malformado.
+- **IPv4 com `total length` 0 é malformado.** O Linux gera isso só com BIG TCP em captura local,
+  recurso desligado por padrão. Jumbogramas IPv6 também não são aceitos.
+- **Checksums não são verificados**: com checksum offload, a captura local vê valores ainda não
+  preenchidos pela placa.
+- **Horário sempre em UTC**, para que a saída não dependa da máquina. Timestamps vêm do arquivo e
+  são limitados na entrada (`capture.c`), para nenhuma conta posterior poder estourar.
+- **Bytes fora do ASCII viram `\xNN` no terminal e `\u00NN` no JSON.** 0x80-0x9F são controles C1,
+  que alguns terminais interpretam como escape; por isso UTF-8 também não passa.
+- **Mensagens geradas pela própria libpcap não ficam nos arquivos esperados**: mudam entre versões.

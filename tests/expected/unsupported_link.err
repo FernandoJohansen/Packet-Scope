@@ -1,1 +1,1 @@
-pktscope: unsupported link type 147 (USER0); supported: Ethernet, Linux cooked v1/v2, raw IP
+pktscope: unsupported link type 105 (IEEE802_11); supported: Ethernet, Linux cooked v1/v2, raw IP

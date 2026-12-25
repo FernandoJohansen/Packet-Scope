@@ -17,7 +17,7 @@ import sys
 
 T0 = 1_704_067_200  # 2024-01-01T00:00:00Z
 
-DLT_ETHERNET, DLT_RAW, DLT_SLL, DLT_USER0, DLT_SLL2 = 1, 101, 113, 147, 276
+DLT_ETHERNET, DLT_RAW, DLT_IEEE802_11, DLT_SLL, DLT_SLL2 = 1, 101, 105, 113, 276
 
 MAC_A = bytes.fromhex("02000000000a")
 MAC_B = bytes.fromhex("02000000000b")
@@ -506,7 +506,7 @@ def decoder_captures():
         "malformed_raw": pcap(malformed_raw_packets(), DLT_RAW),
         "truncated": pcap(truncated_packets()),
         "empty": pcap([]),
-        "unsupported_link": pcap([b"\0" * 20], DLT_USER0),
+        "unsupported_link": pcap([b"\0" * 20], DLT_IEEE802_11),
         "cut_file": pcap(basic_packets())[:-30],  # the file itself ends too early
         "not_a_pcap": b"this is not a capture file",
     }
